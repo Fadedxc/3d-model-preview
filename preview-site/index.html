@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Hunt 2 — 成品 3D 模型预览</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:#14161a; color:#e8eaed; display:flex; height:100vh; }
+  #side { width:320px; min-width:260px; overflow-y:auto; padding:14px; background:#1b1e24; border-right:1px solid #2c3038; }
+  #side h1 { font-size:17px; margin:2px 0 4px; }
+  #side p.sub { font-size:12px; color:#9aa3af; margin:0 0 12px; line-height:1.5; }
+  .item { display:block; width:100%; text-align:left; background:#23262e; color:#e8eaed; border:1px solid #333845; border-radius:8px; padding:9px 10px; margin:0 0 8px; cursor:pointer; }
+  .item:hover { border-color:#5b8def; }
+  .item.active { border-color:#5b8def; background:#27324a; }
+  .item b { font-size:13.5px; display:block; }
+  .item span { font-size:11.5px; color:#9aa3af; display:block; margin-top:2px; line-height:1.45; }
+  .tag { display:inline-block; font-size:10.5px; padding:1px 6px; border-radius:99px; background:#333a47; color:#c9d2de; margin-right:4px; }
+  #main { flex:1; position:relative; }
+  #view { position:absolute; inset:0; }
+  #bar { position:absolute; top:10px; left:10px; z-index:5; display:flex; gap:8px; flex-wrap:wrap; }
+  #bar button { background:rgba(27,30,36,.92); color:#e8eaed; border:1px solid #3a4152; border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  #bar button.on { background:#2f4a7d; border-color:#5b8def; }
+  #info { position:absolute; left:10px; bottom:10px; z-index:5; max-width:520px; background:rgba(27,30,36,.92); border:1px solid #3a4152; border-radius:10px; padding:10px 12px; font-size:12.5px; line-height:1.6; color:#c9d2de; }
+  #info b { color:#fff; }
+  #status { position:absolute; top:10px; right:12px; z-index:5; font-size:12.5px; color:#9aa3af; background:rgba(27,30,36,.85); padding:6px 10px; border-radius:8px; }
+  @media (max-width:700px){ body{flex-direction:column} #side{width:100%; max-height:38vh} }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.4.0/lib/three-vrm.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="side">
+  <h1>成品 3D 模型预览</h1>
+  <p class="sub">model-hunt-2 批次 · 全部为免登录下载的成品模型（非 AI 生成）。点名字加载。FBX 原版不在此列表（浏览器需贴图配套，用 Blender 看）。</p>
+  <div id="list">加载 models.json…</div>
+</div>
+<div id="main">
+  <div id="view"></div>
+  <div id="bar">
+    <button id="rot">自动旋转：关</button>
+    <button id="front">正面视角</button>
+    <button id="wire">线框：关</button>
+  </div>
+  <div id="status">未加载</div>
+  <div id="info">从左侧选一个模型。</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+let VRMLoaderPlugin = null;
+try { ({ VRMLoaderPlugin } = await import('@pixiv/three-vrm')); }
+catch (e) { console.warn('three-vrm 加载失败，VRM 将按普通 GLB 加载（几何/骨骼可见，无表情驱动）', e); }
+
+const container = document.getElementById('view');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1d22);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 3, 3); scene.add(key);
+const fill = new THREE.DirectionalLight(0xaac4ff, 0.7); fill.position.set(-3, 1, -2); scene.add(fill);
+const grid = new THREE.GridHelper(4, 20, 0x3a4152, 0x2a2e37); scene.add(grid);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.autoRotateSpeed = 2.0;
+
+function resize() {
+  const w = container.clientWidth, h = container.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+let current = null, currentVrm = null, basePos = null;
+const clock = new THREE.Clock();
+(function loop() {
+  requestAnimationFrame(loop);
+  const dt = clock.getDelta();
+  if (currentVrm) currentVrm.update(dt);
+  controls.update(); renderer.render(scene, camera);
+})();
+
+function frameFront(obj) {
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const h = Math.max(size.y, 0.001);
+  const dist = h * 1.45 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.62;
+  camera.position.set(center.x, center.y, center.z + dist);
+  controls.target.copy(center);
+  basePos = { cam: camera.position.clone(), tgt: center.clone() };
+  controls.update();
+}
+
+const loader = new GLTFLoader();
+if (VRMLoaderPlugin) loader.register((parser) => new VRMLoaderPlugin(parser));
+
+const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('info');
+async function loadModel(m, el) {
+  document.querySelectorAll('.item').forEach(x => x.classList.remove('active'));
+  if (el) el.classList.add('active');
+  statusEl.textContent = '加载中… ' + m.name;
+  if (current) { scene.remove(current); current = null; currentVrm = null; }
+  try {
+    const gltf = await loader.loadAsync(m.path);
+    current = gltf.scene; currentVrm = gltf.userData.vrm || null;
+    scene.add(current);
+    frameFront(current);
+    statusEl.textContent = '已加载：' + m.name + (currentVrm ? '（VRM 表情/弹簧骨已启用）' : '');
+  } catch (e) {
+    console.error(e);
+    statusEl.textContent = '加载失败：' + m.name + '（' + e.message + '）';
+  }
+  infoEl.innerHTML = `<b>${m.name}</b><br>` +
+    `<span class="tag">${m.format}</span><span class="tag">${m.style}</span><span class="tag">${m.size_mb} MB</span>` +
+    (m.humanoid_bones ? `<span class="tag">humanoid ${m.humanoid_bones} 骨</span>` : '') +
+    (m.expressions ? `<span class="tag">${m.expressions} 组表情</span>` : '') +
+    `<br>许可证：${m.license}<br>来源：${m.source}<br>AIRI：${m.airi}`;
+}
+
+const rotBtn = document.getElementById('rot');
+rotBtn.onclick = () => { controls.autoRotate = !controls.autoRotate; rotBtn.textContent = '自动旋转：' + (controls.autoRotate ? '开' : '关'); rotBtn.classList.toggle('on', controls.autoRotate); };
+document.getElementById('front').onclick = () => { if (basePos) { camera.position.copy(basePos.cam); controls.target.copy(basePos.tgt); } };
+const wireBtn = document.getElementById('wire');
+let wire = false;
+wireBtn.onclick = () => { wire = !wire; wireBtn.textContent = '线框：' + (wire ? '开' : '关'); if (current) current.traverse(o => { if (o.isMesh && o.material) o.material.wireframe = wire; }); };
+
+const manifest = await (await fetch('models.json')).json();
+const list = document.getElementById('list'); list.innerHTML = '';
+manifest.models.filter(m => m.viewer).forEach((m, i) => {
+  const b = document.createElement('button'); b.className = 'item';
+  b.innerHTML = `<b>${m.name}</b><span>${m.format} · ${m.style} · ${m.size_mb} MB<br>${m.license.split('(')[0]}</span>`;
+  b.onclick = () => loadModel(m, b);
+  list.appendChild(b);
+  if (i === 0) loadModel(m, b);
+});
+</script>
+</body>
+</html>
